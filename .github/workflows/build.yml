@@ -1,0 +1,53 @@
+name: OptimoI2P
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: APK de depuración
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+
+    - uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+
+    - name: Instalar NDK y plataforma
+      id: ndk
+      run: |
+        NDK_VERSION=$(grep '^ndk *=' gradle/libs.versions.toml | cut -d'"' -f2)
+        COMPILE_SDK=$(grep '^compileSdk *=' gradle/libs.versions.toml | cut -d'"' -f2)
+        $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;$NDK_VERSION" "platforms;android-$COMPILE_SDK.0"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> $GITHUB_ENV
+        echo "version=$NDK_VERSION" >> $GITHUB_OUTPUT
+
+    - name: Caché de dependencias nativas
+      uses: actions/cache@v4
+      with:
+        path: binary/jni/deps
+        key: native-deps-${{ steps.ndk.outputs.version }}-${{ hashFiles('binary/jni/fetch_deps.sh', 'binary/jni/build_openssl.sh') }}
+
+    # Descarga Boost, OpenSSL y miniupnpc (con comprobación sha256) y compila OpenSSL para arm64 y arm
+    - name: Dependencias nativas
+      run: binary/jni/build.sh
+
+    - uses: gradle/actions/setup-gradle@v4
+
+    - name: Compilar
+      run: ./gradlew --no-daemon assembleDebug
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: OptimoI2P-apk
+        path: app/build/outputs/apk/debug/*.apk
